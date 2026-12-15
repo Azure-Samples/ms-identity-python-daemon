@@ -11,6 +11,9 @@ urlFragment: ms-identity-python-webapp
 
 # A Python console daemon app calling Microsoft Graph
 
+For CI coverage, dependency updates and the protected test lab, see the
+[maintenance runbook](docs/maintenance-harness.md).
+
 <!--
 Guidelines on README format: https://review.docs.microsoft.com/help/onboard/admin/samples/concepts/readme-template?branch=master
 
@@ -40,7 +43,7 @@ Sub folder                    | Description
 
 To run this sample, you'll need:
 
-> - [Python 2.7+](https://www.python.org/downloads/release/python-2713/) or [Python 3+](https://www.python.org/downloads/release/python-364/)
+> - [Python 3.7 or later](https://www.python.org/downloads/). Use a maintained Python release for deployments.
 > - An Azure Active Directory (Azure AD) tenant. For more information on how to get an Azure AD tenant, see [how to get an Azure AD tenant.](https://docs.microsoft.com/azure/active-directory/develop/quickstart-create-new-tenant)
 
 ## Setup and run the sample

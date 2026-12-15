@@ -1,0 +1,83 @@
+# Use the Azure Pipelines GitHub App. See the resource checks required in docs.
+trigger: none
+pr:
+  autoCancel: true
+  drafts: true
+  branches:
+    include: [master]
+pool:
+  vmImage: ubuntu-22.04
+stages:
+  - stage: Build
+    jobs:
+      - job: Head
+        steps:
+          - checkout: self
+            fetchDepth: 0
+            persistCredentials: false
+          - bash: |
+              set -eu
+              [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+              git checkout --detach "$SOURCE_SHA"
+              test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+              python3 -m compileall -q 1-Call-MsGraph-WithSecret 2-Call-MsGraph-WithCertificate
+            env:
+              SOURCE_SHA: $(System.PullRequest.SourceCommitId)
+  - stage: Live
+    dependsOn: Build
+    condition: >-
+      and(succeeded(), eq(variables['Build.Reason'],'PullRequest'),
+      eq(variables['System.PullRequest.IsFork'],'False'),
+      or(startsWith(variables['System.PullRequest.SourceBranch'],'refs/heads/maintenance/msal-'),
+      startsWith(variables['System.PullRequest.SourceBranch'],'maintenance/msal-')))
+    jobs:
+      - ${{ each variant in split('secret,certificate', ',') }}:
+          - deployment: Live_${{ variant }}
+            environment: daemon-live
+            variables:
+              - group: daemon-live-${{ variant }}
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - download: none
+                    - checkout: self
+                      fetchDepth: 0
+                      persistCredentials: false
+                    - task: UsePythonVersion@0
+                      inputs: { versionSpec: '3.12' }
+                    - bash: |
+                        set -eu
+                        [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+                        git checkout --detach "$SOURCE_SHA"
+                        test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+                        echo "Testing approved commit $SOURCE_SHA"
+                        case "$VARIANT" in
+                          secret) manifest=1-Call-MsGraph-WithSecret/requirements.txt ;;
+                          certificate) manifest=2-Call-MsGraph-WithCertificate/requirements.txt ;;
+                        esac
+                        python -m pip install -r "$manifest"
+                      env:
+                        SOURCE_SHA: $(System.PullRequest.SourceCommitId)
+                        VARIANT: ${{ variant }}
+                    - bash: python pipelines/live_daemon.py "$VARIANT"
+                      displayName: Verify app-only Graph users collection
+                      env:
+                        VARIANT: ${{ variant }}
+                        CLIENT_ID: $(daemon-client-id)
+                        TENANT_ID: $(daemon-tenant-id)
+                        ${{ if eq(variant, 'secret') }}:
+                          CLIENT_SECRET: $(daemon-secret)
+                        ${{ if eq(variant, 'certificate') }}:
+                          PRIVATE_KEY: $(daemon-private-key)
+                          THUMBPRINT: $(daemon-thumbprint)
+                    - bash: |
+                        printf '%s %s %s\n' "$VARIANT" "$SOURCE_SHA" "$STATUS" > "$AGENT_TEMPDIRECTORY/live-$VARIANT.txt"
+                      condition: always()
+                      env:
+                        VARIANT: ${{ variant }}
+                        SOURCE_SHA: $(System.PullRequest.SourceCommitId)
+                        STATUS: $(Agent.JobStatus)
+                    - publish: $(Agent.TempDirectory)/live-${{ variant }}.txt
+                      artifact: live-${{ variant }}
+                      condition: always()

@@ -34,12 +34,15 @@ import msal
 # Optional logging
 # logging.basicConfig(level=logging.DEBUG)
 
-config = json.load(open(sys.argv[1]))
+with open(sys.argv[1]) as config_file:
+    config = json.load(config_file)
+with open(config["private_key_file"]) as key_file:
+    private_key = key_file.read()
 
 # Create a preferably long-lived app instance which maintains a token cache.
 app = msal.ConfidentialClientApplication(
     config["client_id"], authority=config["authority"],
-    client_credential={"thumbprint": config["thumbprint"], "private_key": open(config['private_key_file']).read()},
+    client_credential={"thumbprint": config["thumbprint"], "private_key": private_key},
     # token_cache=...  # Default cache is in memory only.
                        # You can learn how to use SerializableTokenCache from
                        # https://msal-python.rtfd.io/en/latest/#msal.SerializableTokenCache
@@ -59,13 +62,17 @@ if not result:
 
 if "access_token" in result:
     # Calling graph using the access token
-    graph_data = requests.get(  # Use token to call downstream service
+    response = requests.get(  # Use token to call downstream service
         config["endpoint"],
-        headers={'Authorization': 'Bearer ' + result['access_token']}, ).json()
+        headers={'Authorization': 'Bearer ' + result['access_token']}, timeout=30)
+    if not response.ok:
+        sys.exit("Graph API failed: HTTP {}".format(response.status_code))
+    graph_data = response.json()
     print("Graph API call result: ")
     print(json.dumps(graph_data, indent=2))
 else:
     print(result.get("error"))
     print(result.get("error_description"))
     print(result.get("correlation_id"))  # You may need this when reporting a bug
+    sys.exit(1)
 
