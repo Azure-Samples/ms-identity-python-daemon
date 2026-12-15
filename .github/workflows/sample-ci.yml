@@ -1,0 +1,75 @@
+name: Sample CI
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      candidate:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  samples:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [secret, certificate]
+        python: ['3.7', '3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
+        os: [ubuntu-22.04]
+        include:
+          - { variant: secret, python: '3.12', os: windows-2022 }
+          - { variant: certificate, python: '3.12', os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - if: inputs.candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: manifest-patch
+          path: ${{ runner.temp }}/candidate
+      - if: inputs.candidate
+        shell: bash
+        run: git apply "$RUNNER_TEMP/candidate/manifest.patch"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: ${{ matrix.python }}
+      - shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          case "$VARIANT" in
+            secret) sample=1-Call-MsGraph-WithSecret ;;
+            certificate) sample=2-Call-MsGraph-WithCertificate ;;
+          esac
+          args=()
+          if [[ "${{ inputs.candidate }}" == "true" ]] && git diff --name-only | grep -Fxq "$sample/requirements.txt"; then
+            args+=("msal==$(sed -n 's/^msal>=\([^,]*\),.*/\1/p' "$sample/requirements.txt")")
+          fi
+          python -m pip install -r "$sample/requirements.txt" pytest "${args[@]}"
+          python -m compileall -q "$sample"
+          python -m pytest --junitxml=result.xml \
+            "tests/test_daemon.py::test_daemon[success-$VARIANT]" \
+            "tests/test_daemon.py::test_daemon[token_error-$VARIANT]" \
+            "tests/test_daemon.py::test_daemon[graph_error-$VARIANT]"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: offline-${{ matrix.variant }}-${{ matrix.python }}-${{ matrix.os }}
+          path: result.xml
+          if-no-files-found: error
+  planner-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install packaging pytest
+          python -m pytest tests/test_updater.py

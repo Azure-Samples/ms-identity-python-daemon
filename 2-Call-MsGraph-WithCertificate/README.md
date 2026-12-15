@@ -40,7 +40,7 @@ For more information on the concepts used in this sample, be sure to read the [D
 
 To run this sample, you'll need:
 
-> - [Python 2.7+](https://www.python.org/downloads/release/python-2713/) or [Python 3+](https://www.python.org/downloads/release/python-364/)
+> - [Python 3.7 or later](https://www.python.org/downloads/). Use a maintained Python release for deployments.
 > - An Azure Active Directory (Azure AD) tenant. For more information on how to get an Azure AD tenant, see [how to get an Azure AD tenant.](https://docs.microsoft.com/azure/active-directory/develop/quickstart-create-new-tenant)
 
 ### Step 1:  Clone or download this repository

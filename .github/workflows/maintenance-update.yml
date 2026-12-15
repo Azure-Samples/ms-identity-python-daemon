@@ -1,0 +1,94 @@
+name: Maintain MSAL floors
+on: workflow_dispatch
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: daemon-maintenance
+  cancel-in-progress: false
+env:
+  FORK_HISTORICAL: ${{ vars.MAINTENANCE_FORK_HISTORICAL }}
+jobs:
+  plan:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      ((github.repository == 'Azure-Samples/ms-identity-python-daemon' && !github.event.repository.fork) ||
+       (github.repository == 'hossnrabbit/ms-identity-python-daemon' && github.event.repository.fork &&
+        vars.MAINTENANCE_FORK_TEST == 'enabled'))
+    runs-on: ubuntu-latest
+    outputs:
+      update: ${{ steps.plan.outputs.update }}
+      fingerprint: ${{ steps.plan.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: python3 -m pip install packaging==24.2
+      - id: plan
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: python3 maintenance/updater.py plan
+  candidate:
+    needs: plan
+    if: needs.plan.outputs.update == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: python3 -m pip install packaging==24.2
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_PLAN: ${{ needs.plan.outputs.fingerprint }}
+        run: |
+          python3 maintenance/updater.py candidate
+          git diff --check
+          git diff --binary > "$RUNNER_TEMP/manifest.patch"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: manifest-patch
+          path: ${{ runner.temp }}/manifest.patch
+          if-no-files-found: error
+  validate:
+    needs: candidate
+    uses: ./.github/workflows/sample-ci.yml
+    with: { candidate: true }
+  publish:
+    needs: [plan, validate]
+    runs-on: ubuntu-latest
+    environment: maintenance-publisher
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false }
+      - run: python3 -m pip install packaging==24.2
+      # Reconstruct the validated diff from the trusted base, not an artifact.
+      - id: checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_PLAN: ${{ needs.plan.outputs.fingerprint }}
+        run: |
+          python3 maintenance/updater.py publish-check
+          git -c user.name='Sample maintenance' -c user.email='noreply@github.com' commit -am "Update MSAL floors"
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: app
+        with:
+          client-id: ${{ vars.MAINTENANCE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - env:
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.checked.outputs.version }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          case "$GITHUB_REPOSITORY" in
+            Azure-Samples/ms-identity-python-daemon) test "$APP_SLUG" = id4s-sample-maintenance-automation ;;
+            hossnrabbit/ms-identity-python-daemon) test "$APP_SLUG" = id4s-daemon-fork-maintenance ;;
+            *) exit 1 ;;
+          esac
+          branch="maintenance/msal-$VERSION"
+          gh auth setup-git
+          git push --force-with-lease="refs/heads/$branch:" origin "HEAD:refs/heads/$branch"
+          gh pr create --repo "$GITHUB_REPOSITORY" --head "$branch" --base "$BASE" \
+            --title "Update MSAL lower bounds to $VERSION" \
+            --body "Validated on $GITHUB_SHA: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. See the planner log for the immutable source revision and release link."
